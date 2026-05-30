@@ -1,0 +1,6 @@
+{
+  "name": "QR Code Food Ordering",
+  "description": "A dual-mode QR code food ordering application featuring table-based customer ordering and real-time admin menu, table ID, and order dispatch management.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
