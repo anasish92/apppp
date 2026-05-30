@@ -9,7 +9,9 @@ import {
   onSnapshot, 
   query, 
   where,
-  orderBy
+  orderBy,
+  getDoc,
+  getDocFromServer
 } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../firebase';
 import { MenuItem, Table, Order, OrderStatus } from '../types';
@@ -62,9 +64,90 @@ export default function AdminPanel({ user }: AdminPanelProps) {
   const [expiryOption, setExpiryOption] = useState<'permanent' | '5min' | '30min' | '2hours'>('permanent');
   const [tableError, setTableError] = useState<string | null>(null);
 
-  // Fetch local restaurant name if stored during signup
-  const storedName = localStorage.getItem(`restaurant_name_${user.uid}`);
-  const restaurantName = storedName || user.email?.split('@')[0] || 'My Restaurant';
+  // Fetch local restaurant name if stored during signup, or fall back to profile state
+  const [restaurantName, setRestaurantName] = useState(() => {
+    const storedName = localStorage.getItem(`restaurant_name_${user.uid}`);
+    return storedName || user.email?.split('@')[0] || 'My Restaurant';
+  });
+
+  // Fetch Profile settings from Firestore if connected
+  useEffect(() => {
+    if (usingLocalFallback) return;
+    const fetchProfile = async () => {
+      try {
+        const profileRef = doc(db, 'profiles', user.uid);
+        const profileSnap = await getDoc(profileRef);
+        if (profileSnap.exists()) {
+          const cloudName = profileSnap.data().restaurantName;
+          setRestaurantName(cloudName);
+          localStorage.setItem(`restaurant_name_${user.uid}`, cloudName);
+        } else {
+          // If no profile document exists, lets create one automatically using current name
+          await setDoc(profileRef, {
+            uid: user.uid,
+            restaurantName: restaurantName,
+            createdAt: new Date().toISOString()
+          });
+        }
+      } catch (err) {
+        console.warn("Could not query profiles collection in Firestore", err);
+      }
+    };
+    fetchProfile();
+  }, [user.uid, usingLocalFallback]);
+
+  // Handle Try Reconnect & Sync Live
+  const handleTryReconnectLive = async () => {
+    setIsLoading(true);
+    setMenuError(null);
+    setTableError(null);
+    
+    try {
+      // 1. Test database connection
+      await getDocFromServer(doc(db, 'profiles', 'test_connection'));
+      
+      console.log("Database reachable! Initiating synchronization...");
+      
+      // Load any existing local menu items
+      const storedMenu = localStorage.getItem('qr_dine_menu_items');
+      const localMenu: MenuItem[] = storedMenu ? JSON.parse(storedMenu) : [];
+      const myLocalMenu = localMenu.filter(item => item.ownerId === user.uid);
+      
+      // Upload local menu items
+      for (const item of myLocalMenu) {
+        await setDoc(doc(db, 'menu_items', item.id), item);
+      }
+      
+      // Load and upload local tables
+      const storedTables = localStorage.getItem('qr_dine_tables');
+      const localTables: Table[] = storedTables ? JSON.parse(storedTables) : [];
+      const myLocalTables = localTables.filter(t => t.ownerId === user.uid);
+      
+      for (const t of myLocalTables) {
+        await setDoc(doc(db, 'tables', t.id), t);
+      }
+      
+      // Load and upload local profile
+      const storedName = localStorage.getItem(`restaurant_name_${user.uid}`);
+      const myRestaurantName = storedName || user.email?.split('@')[0] || 'My Restaurant';
+      
+      await setDoc(doc(db, 'profiles', user.uid), {
+        uid: user.uid,
+        restaurantName: myRestaurantName,
+        createdAt: new Date().toISOString()
+      });
+      
+      // Clear local simulation flag
+      setUsingLocalFallback(false);
+      
+      alert("Successfully synchronized all local data to your Live Firebase Cloud Database! Everything is now safe and synced across devices.");
+    } catch (err: any) {
+      console.error("Failed to connect or synchronize to Live Database: ", err);
+      alert(`Could not connect to Live Cloud Database. Please check your Firestore provisioning. Description: ${err.message || err}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   // Load local storage fallback datasets
   const loadLocalData = () => {
@@ -579,13 +662,28 @@ export default function AdminPanel({ user }: AdminPanelProps) {
           <div>
             <h1 className="text-xl font-bold text-zinc-900 tracking-tight flex items-center gap-2">
               {restaurantName}
-              {usingLocalFallback && (
-                <span className="text-[10px] bg-amber-55/15 text-amber-800 border border-amber-200/50 px-2 py-0.5 rounded-full font-sans font-bold animate-pulse">
-                  ● Offline Simulation Mode
-                </span>
-              )}
             </h1>
-            <p className="text-xs text-zinc-400 font-mono">Admin: {user.email}</p>
+            <div className="flex flex-wrap items-center gap-2 mt-1">
+              <span className="text-xs text-zinc-400 font-mono">Admin: {user.email}</span>
+              <span className="text-zinc-300 font-mono">|</span>
+              {usingLocalFallback ? (
+                <div className="flex items-center gap-2 bg-amber-50 text-amber-800 border border-amber-200/60 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                  <span>Offline Local Sandbox</span>
+                  <button 
+                    onClick={handleTryReconnectLive}
+                    className="ml-1 text-[9px] text-amber-950 bg-amber-200/70 hover:bg-amber-200 px-2 py-0.5 rounded-md transition-colors uppercase tracking-wider font-extrabold cursor-pointer border border-amber-300/40"
+                  >
+                    Sync & Go Live
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  <span>Cloud DB Connected</span>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

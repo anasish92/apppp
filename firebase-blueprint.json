@@ -53,6 +53,17 @@
         "customerId": { "type": "string", "description": "Local storage tracking ID to view private history" }
       },
       "required": ["id", "tableId", "tableName", "items", "totalPrice", "status", "createdAt", "updatedAt", "ownerId", "customerName", "customerId"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "User profile with restaurant details",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The unique auth UID of the user" },
+        "restaurantName": { "type": "string", "description": "Display name of the restaurant" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "restaurantName", "createdAt"]
     }
   },
   "firestore": {
@@ -67,6 +78,10 @@
     "orders/{orderId}": {
       "schema": "Order",
       "description": "Food and beverage orders submitted by clients"
+    },
+    "profiles/{userId}": {
+      "schema": "Profile",
+      "description": "User profiles containing their registered restaurant details"
     }
   }
 }

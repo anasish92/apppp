@@ -38,6 +38,7 @@ export default function CustomerPanel({ initialTableId }: CustomerPanelProps) {
   const [table, setTable] = useState<Table | null>(null);
   const [tableId, setTableId] = useState(initialTableId || '');
   const [tableError, setTableError] = useState<string | null>(null);
+  const [restaurantName, setRestaurantName] = useState('Dine-In Hub');
   const [isVerifyingTable, setIsVerifyingTable] = useState(false);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [isMenuLoading, setIsMenuLoading] = useState(false);
@@ -268,8 +269,41 @@ export default function CustomerPanel({ initialTableId }: CustomerPanelProps) {
     };
     
     window.addEventListener('storage', handleStorageChange);
-    return () => window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
   }, [usingLocalFallback, table, customerId]);
+
+  // Listen to menu items in real-time when table is verified
+  useEffect(() => {
+    if (!table || !table.ownerId) return;
+    
+    if (usingLocalFallback) {
+      loadLocalMenu(table.ownerId);
+      return;
+    }
+    
+    setIsMenuLoading(true);
+    const menuQuery = query(
+      collection(db, 'menu_items'),
+      where('ownerId', '==', table.ownerId)
+    );
+    
+    const unsubscribe = onSnapshot(menuQuery, (snapshot) => {
+      const items: MenuItem[] = [];
+      snapshot.forEach((docSnap) => {
+        items.push({ id: docSnap.id, ...docSnap.data() } as MenuItem);
+      });
+      items.sort((a, b) => a.name.localeCompare(b.name));
+      setMenuItems(items);
+      setIsMenuLoading(false);
+    }, (error) => {
+      console.warn("Firestore menu items snapshot failed. Failing back locally.", error);
+      setUsingLocalFallback(true);
+      loadLocalMenu(table.ownerId);
+      setIsMenuLoading(false);
+    });
+    
+    return () => unsubscribe();
+  }, [table?.id, table?.ownerId, usingLocalFallback]);
 
   // Load table details if tableId already present
   useEffect(() => {
@@ -302,9 +336,17 @@ export default function CustomerPanel({ initialTableId }: CustomerPanelProps) {
               return true;
             }
           }
+
+          // Get local name context if any
+          const localRestName = localStorage.getItem(`restaurant_name_${matched.ownerId}`);
+          if (localRestName) {
+            setRestaurantName(localRestName);
+          } else {
+            setRestaurantName('Dine-In Hub');
+          }
+
           setTable(matched);
           setUsingLocalFallback(true);
-          loadLocalMenu(matched.ownerId);
           loadLocalCustomerOrders(customerId);
           setIsVerifyingTable(false);
           return true;
@@ -344,8 +386,20 @@ export default function CustomerPanel({ initialTableId }: CustomerPanelProps) {
         }
       }
 
+      // Try to load dynamic restaurant profile name from database
+      try {
+        const profSnap = await getDoc(doc(db, 'profiles', tableData.ownerId));
+        if (profSnap.exists()) {
+          setRestaurantName(profSnap.data().restaurantName);
+        } else {
+          setRestaurantName('Dine-In Hub');
+        }
+      } catch (e) {
+        console.warn("Could not load dynamic restaurant settings profile.", e);
+        setRestaurantName('Dine-In Hub');
+      }
+
       setTable(tableData);
-      loadRestaurantMenu(tableData.ownerId);
     } catch (err) {
       console.warn("Unable to connect to database tables. Failing back to local offline tables...", err);
       const found = tryLocalTableFallback();
@@ -355,45 +409,6 @@ export default function CustomerPanel({ initialTableId }: CustomerPanelProps) {
     } finally {
       setIsVerifyingTable(false);
     }
-  };
-
-  // Load Menu for verified owner
-  const loadRestaurantMenu = (ownerId: string) => {
-    if (usingLocalFallback) {
-      loadLocalMenu(ownerId);
-      return;
-    }
-
-    setIsMenuLoading(true);
-    const menuQuery = query(
-      collection(db, 'menu_items'),
-      where('ownerId', '==', ownerId)
-    );
-
-    const unsubscribe = onSnapshot(menuQuery, (snapshot) => {
-      const items: MenuItem[] = [];
-      snapshot.forEach((docSnap) => {
-        items.push({ id: docSnap.id, ...docSnap.data() } as MenuItem);
-      });
-      setMenuItems(items);
-      setIsMenuLoading(false);
-      
-      // Mirror to local storage for offline resiliency
-      try {
-        const storedMenu = localStorage.getItem('qr_dine_menu_items');
-        const allItems: MenuItem[] = storedMenu ? JSON.parse(storedMenu) : [];
-        const filteredOthers = allItems.filter(item => item.ownerId !== ownerId);
-        localStorage.setItem('qr_dine_menu_items', JSON.stringify([...filteredOthers, ...items]));
-      } catch (err) {
-        console.error(err);
-      }
-    }, (err) => {
-      console.warn("FS menu loading failed. Switch to local fallback.", err);
-      setUsingLocalFallback(true);
-      loadLocalMenu(ownerId);
-    });
-
-    return unsubscribe;
   };
 
   // Adjust cart items
@@ -645,7 +660,7 @@ export default function CustomerPanel({ initialTableId }: CustomerPanelProps) {
             ◈
           </div>
           <div>
-            <span className="text-[10px] font-extrabold text-emerald-420 font-mono uppercase tracking-wider">Welcome To Dine-In</span>
+            <span className="text-[10px] font-extrabold text-emerald-420 font-mono uppercase tracking-wider">Welcome To {restaurantName}</span>
             <h2 className="font-extrabold text-md tracking-tight flex items-center gap-2">
               {table.tableName}
               {usingLocalFallback && (

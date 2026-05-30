@@ -5,7 +5,8 @@ import {
   signInWithPopup, 
   GoogleAuthProvider 
 } from 'firebase/auth';
-import { auth } from '../firebase';
+import { doc, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import { LogIn, UserPlus, ShieldAlert, Sparkles } from 'lucide-react';
 
 export default function AuthContainer() {
@@ -33,10 +34,18 @@ export default function AuthContainer() {
         if (!restaurantName.trim()) {
           throw new Error('Please enter your restaurant name.');
         }
-        await createUserWithEmailAndPassword(auth, email, password);
-        // Note: For advanced profile fields we can store restaurantName in local memory or a profile doc, 
-        // to keep it simple and robust we will store it in localStorage as admin's restaurant naming context.
-        localStorage.setItem(`restaurant_name_${auth.currentUser?.uid}`, restaurantName);
+        const userCred = await createUserWithEmailAndPassword(auth, email, password);
+        const signedUser = userCred.user;
+        try {
+          await setDoc(doc(db, 'profiles', signedUser.uid), {
+            uid: signedUser.uid,
+            restaurantName: restaurantName.trim(),
+            createdAt: new Date().toISOString()
+          });
+        } catch (dbErr) {
+          console.warn("Could not save restaurant profile in cloud, falling back locally.", dbErr);
+        }
+        localStorage.setItem(`restaurant_name_${signedUser.uid}`, restaurantName);
       }
     } catch (err: any) {
       console.error('Auth error', err);

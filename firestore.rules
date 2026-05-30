@@ -87,8 +87,11 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if (isSignedIn() && existing().ownerId == request.auth.uid)
         || (existing().customerId != null);
-      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid)
-        || (resource.data.customerId != null);
+      
+      // Split list rules to be highly optimal and compatible with query planners
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow list: if resource.data.customerId != null;
+
       allow create: if isValidId(orderId) && orderId == incoming().id
         && isValidOrder(incoming())
         && incoming().status == 'pending'
@@ -104,6 +107,16 @@ service cloud.firestore {
         && incoming().updatedAt is string
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // 5. Restaurant Profiles Rules (Syncs general settings like Restaurant Name across all admin and customer devices)
+    match /profiles/{userId} {
+      allow get: if true;
+      allow create, update: if isSignedIn() && userId == request.auth.uid
+        && incoming().uid == request.auth.uid
+        && incoming().restaurantName is string && incoming().restaurantName.size() > 0 && incoming().restaurantName.size() <= 100
+        && incoming().createdAt is string;
+      allow delete: if isSignedIn() && userId == request.auth.uid;
     }
   }
 }
